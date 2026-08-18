@@ -22,6 +22,14 @@ const RUN_OUT = 240;
 /** Gap between the body's edge and the wall face at the near end of a jump. */
 const LAND_CLEAR = 60;
 const TAKEOFF_CLEAR = 90;
+/**
+ * How many name-heights a label may be pushed from its own Digimon before the
+ * two stop reading as a pair. The lower platform has most of the canvas above
+ * it, so an unbounded search will happily park a name near the ceiling while
+ * its Digimon stands at the bottom; past about three steps an overlap is the
+ * better trade.
+ */
+const MAX_LABEL_STEPS = 3;
 
 /**
  * The single overlay scene. It never owns authoritative state: it renders
@@ -103,6 +111,75 @@ export class OverlayScene extends Phaser.Scene {
         const p = this.randomPlatform();
         actor.placeStanding(p, Phaser.Math.Between(p.left + 40, p.right - 40));
       }
+    }
+    this.declutterLabels();
+  }
+
+  /**
+   * Names collide long before the platforms are actually full: with seven on
+   * screen a name has roughly a 60% chance of touching a neighbour's, because
+   * every chatter picks where to stand independently of the others. Spreading
+   * the Digimon out does not fix that — it is a property of independent random
+   * placement rather than of the geometry — and herding them changes how they
+   * read as characters. So stack the colliding *names* upward instead, nearest
+   * the sprite first. Movement is untouched.
+   *
+   * Placement is in absolute canvas pixels, not per-sprite rows: forms differ
+   * a lot in height, so an offset counted from each sprite's own head puts a
+   * short Digimon's second row level with a tall one's first.
+   */
+  private declutterLabels(): void {
+    if (!this.labelsEnabled) return;
+
+    // Left to right, so the greedy walk is stable frame to frame and each name
+    // only has to be tested against those already placed to its left.
+    const entries = [...this.actors.values()]
+      .filter((a) => a.labelVisible)
+      .map((actor) => ({ actor, m: actor.labelMetrics }))
+      .sort(
+        (p, q) =>
+          p.m.left - q.m.left ||
+          p.actor.participant.twitchUserId.localeCompare(q.actor.participant.twitchUserId),
+      );
+
+    type Box = { left: number; right: number; top: number; bottom: number };
+    const placed: Box[] = [];
+    const boxAt = (m: (typeof entries)[number]["m"], lift: number): Box => ({
+      left: m.left,
+      right: m.right,
+      bottom: m.baseY - lift,
+      top: m.baseY - lift - m.height,
+    });
+    const clear = (b: Box): boolean =>
+      placed.every(
+        (o) => o.right <= b.left || o.left >= b.right || o.bottom <= b.top || o.top >= b.bottom,
+      );
+
+    for (const { actor, m } of entries) {
+      // Candidate heights in order of preference: stay put, then step up, then
+      // sink over the artwork. Upward is preferred because it leaves the
+      // Digimon unobscured — but the upper platform sits only ~200px below the
+      // top of the canvas, so on that side there is often no room above at all
+      // and a name has nowhere to go but down over its own sprite.
+      const reach = MAX_LABEL_STEPS * m.rowHeight;
+      const maxLift = Math.min(Math.max(0, m.baseY - m.minY), reach);
+      const maxDrop = Math.min(m.maxDrop, reach);
+      const lifts = [0];
+      for (let t = m.rowHeight; t <= maxLift + 0.001; t += m.rowHeight) lifts.push(t);
+      for (let t = m.rowHeight; t <= maxDrop + 0.001; t += m.rowHeight) lifts.push(-t);
+
+      let best = lifts.findIndex((t) => clear(boxAt(m, t)));
+      if (best < 0) best = 0; // nowhere clear at all; sit in place and overlap
+
+      // Damp a step of jitter: a name already one place further out than it
+      // strictly needs stays put rather than bobbing every time a neighbour
+      // walks past. Anything beyond that settles back.
+      const held = lifts.findIndex((t) => Math.abs(t - actor.labelLiftTarget) < 0.5);
+      const sticky = held > best && held - best <= 1 && clear(boxAt(m, lifts[held]));
+
+      const lift = lifts[sticky ? held : best];
+      placed.push(boxAt(m, lift));
+      actor.labelLiftTarget = lift;
     }
   }
 

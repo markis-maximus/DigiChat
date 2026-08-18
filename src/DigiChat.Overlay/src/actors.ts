@@ -28,6 +28,12 @@ const DEAD_ALPHA = 0.4;
 /** Names render above every sprite, whatever order the cast was created in. */
 const LABEL_DEPTH = 1;
 const DEAD_LABEL_ALPHA = 0.55;
+/** Vertical gap between two names stacked above one another. */
+const LABEL_ROW_GAP = 3;
+/** How fast a name slides when the scene moves it clear of a neighbour (px/s). */
+const LABEL_LIFT_SPEED = 320;
+/** Breathing room kept between two names sharing a row. */
+const LABEL_CLEARANCE = 10;
 
 type BehaviorState =
   | "entering" // falling in from above the canvas
@@ -63,6 +69,17 @@ export class DigimonActor {
    * ground; cleared when the generation comes back (undo) or hatches.
    */
   holdStill = false;
+  /**
+   * How far above its natural position the scene wants this name drawn so it
+   * stays clear of its neighbours. Sprites differ in height, so this has to be
+   * a pixel lift rather than a row index: "two rows up" on a short Digimon
+   * lands at the same height as "one row up" on a tall one. The scene owns the
+   * choice, the actor owns the easing.
+   */
+  labelLiftTarget = 0;
+  private labelLift = 0;
+  private labelBaseY = 0;
+  private labelMinY = 0;
   private landingScaleY: number | null = null;
   participant: ParticipantView;
   stage: Stage;
@@ -208,6 +225,45 @@ export class DigimonActor {
     this.label.setText(this.labelText());
   }
 
+  private get labelRowHeight(): number {
+    return this.label.height + LABEL_ROW_GAP;
+  }
+
+  /** Whether this name is currently drawn at all (labels off, or no art yet). */
+  get labelVisible(): boolean {
+    return this.label.visible;
+  }
+
+  /**
+   * What the scene's declutter pass needs: the span this name wants to
+   * occupy, where its baseline naturally sits, and how far it may rise before
+   * running off the top of the canvas. `baseY` is the label's *bottom*, since
+   * labels are anchored (0.5, 1) just above the artwork.
+   */
+  get labelMetrics(): {
+    left: number;
+    right: number;
+    baseY: number;
+    height: number;
+    rowHeight: number;
+    minY: number;
+    maxDrop: number;
+  } {
+    const half = this.label.width / 2 + LABEL_CLEARANCE / 2;
+    return {
+      left: this.sprite.x - half,
+      right: this.sprite.x + half,
+      baseY: this.labelBaseY,
+      height: this.label.height,
+      rowHeight: this.labelRowHeight,
+      minY: this.labelMinY,
+      // How far a name may sink over its own artwork when there is no room
+      // above. Never past the feet, so it always reads as belonging to this
+      // Digimon rather than floating between two of them.
+      maxDrop: Math.max(0, this.sprite.y - this.labelBaseY),
+    };
+  }
+
   setLabelsVisible(visible: boolean): void {
     this.label.setVisible(visible);
   }
@@ -320,9 +376,22 @@ export class DigimonActor {
     // tall Digimon on the upper platform cannot shove its name off the canvas.
     const art = this.assets.visibleBox(this.participant.assetKey, this.sprite.texture.key);
     const artTop = this.sprite.y - (art ? art.height : this.sprite.height) * this.sprite.scaleY;
+    this.labelMinY = this.label.height + 2;
+    this.labelBaseY = Math.max(this.labelMinY, artTop - LABEL_GAP);
+
+    // Ease into whatever height the scene assigned. Snapping reads as a twitch
+    // every time two Digimon walk past each other; the choice itself is
+    // sticky, so this only animates when a name genuinely has to move.
+    const targetLift = this.labelLiftTarget;
+    if (this.labelLift !== targetLift) {
+      const step = LABEL_LIFT_SPEED * (delta / 1000);
+      const gap = targetLift - this.labelLift;
+      this.labelLift =
+        Math.abs(gap) <= step ? targetLift : this.labelLift + Math.sign(gap) * step;
+    }
     this.label.setPosition(
       this.sprite.x,
-      Math.max(this.label.height + 2, artTop - LABEL_GAP),
+      Math.max(this.labelMinY, this.labelBaseY - this.labelLift),
     );
 
     switch (this.state) {

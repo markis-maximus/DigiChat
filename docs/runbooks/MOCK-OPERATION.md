@@ -99,6 +99,18 @@ Always send a distinct `login`. When `userId` is omitted it becomes
 `mock-user` and make spawning appear broken. Sending the same login twice is the
 correct returning-viewer test and must not create a second sprite.
 
+When what you are checking is how the overlay *looks* rather than how
+admission behaves, use the helper script instead. It posts display names of
+deliberately varied length, because name width is what decides whether the
+overlay's labels collide:
+
+```powershell
+.\scripts\Add-MockChatters.ps1 -Count 15 -StartSession
+```
+
+The bulk endpoint names everyone `BulkViewerN`. Those are all the same width,
+which makes label crowding look tidier than it really is.
+
 The bulk endpoint clamps `count` to 1–100, and a session admits at most
 `Admissions:MaxParticipantsPerSession` unique viewers (500 by default). Those
 bounds are expected safety behavior, not partial success to retry around.
