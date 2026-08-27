@@ -215,8 +215,11 @@ slower to even out. `OCCLUDED_LABEL_ALPHA`, `LABEL_FADE_RATE` and
 pair, and `MIN_LABEL_OVERLAP_Y` is a vertical ratio that must also be met
 before either name counts as covered. Two names whose horizontal spans cross
 by well over the enter threshold still will not fade if they sit at clearly
-different heights — on the two platforms, mid-jump between them, or simply
-because their forms differ in size. That third gate is why.
+different heights — on the two platforms, mid-jump between them, or because
+their forms differ in size by stage and lineage. That third gate is why. The
+ratio is of the label box, whose height is fixed by the text style; those
+differences move the boxes rather than scaling the threshold, and label height
+resolves per sprite *state*, not per animation frame.
 
 Two properties of the tally are deliberate. It does not accrue while an actor
 is frozen or holding still, because a death freezes the whole cast and may be

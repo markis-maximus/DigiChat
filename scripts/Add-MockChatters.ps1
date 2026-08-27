@@ -36,30 +36,42 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
-# Every endpoint below is composed by interpolating $BaseUrl, so anything other
-# than a bare server root silently produces a URL that does not route. Kestrel
-# 404s it, and Assert-MockMode reports a perfectly healthy server as
-# unreachable, sending the operator off to restart mock mode over a typo.
+# Every endpoint below is composed by interpolating $BaseUrl, so anything that
+# is not a bare HTTP server root silently produces a URL that does not route.
+# Kestrel 404s it, or the request never forms at all, and Assert-MockMode then
+# reports a perfectly healthy server as unreachable.
 #
-# A trailing slash is the common case ('//api/...'), but a path is just as easy
-# to hit: CLAUDE.md documents the operator-facing URLs as
-# http://localhost:5170/admin/ and .../overlay/, and either is a natural thing
-# to paste here. Trim the slash, then refuse anything with a path left over
-# rather than failing later with a misleading message.
-$BaseUrl = $BaseUrl.TrimEnd('/')
+# Validate the PARSED uri, then keep the parsed form. Two earlier attempts at
+# this checked [Uri] and went on interpolating the ORIGINAL string, so anything
+# [Uri] parses leniently -- surrounding whitespace, a query, a fragment -- passed
+# the check and broke immediately afterwards. Composing from the canonical
+# authority is what actually closes the class, rather than another special case.
+$BaseUrl = $BaseUrl.Trim().TrimEnd('/')
+
+# Checked before [Uri], because [Uri] reads a bare word before a colon as a
+# SCHEME: 'localhost:5170' parses as scheme 'localhost' with path '5170', and
+# would otherwise be refused for having a page path it does not have.
+if ($BaseUrl -notmatch '^https?://') {
+    throw ("-BaseUrl must be an absolute http:// or https:// URL, for example " +
+           "http://localhost:5170. Got '$BaseUrl'.")
+}
 try {
     $baseUri = [Uri]$BaseUrl
 } catch {
-    throw "-BaseUrl must be an absolute URL such as http://localhost:5170. Got '$BaseUrl'."
+    throw "-BaseUrl is not a valid URL: '$BaseUrl'."
 }
 if (-not $baseUri.IsAbsoluteUri) {
-    throw "-BaseUrl must be an absolute URL such as http://localhost:5170. Got '$BaseUrl'."
+    throw ("-BaseUrl must be an absolute http:// or https:// URL, for example " +
+           "http://localhost:5170. Got '$BaseUrl'.")
 }
-if ($baseUri.AbsolutePath -ne '/') {
-    throw ("-BaseUrl must be the server root, not a page URL. Got '$BaseUrl' " +
-           "(path '$($baseUri.AbsolutePath)'). Pass just the scheme, host and port, " +
-           "for example http://localhost:5170.")
+if ($baseUri.AbsolutePath -ne '/' -or $baseUri.Query -or $baseUri.Fragment) {
+    throw ("-BaseUrl must be the bare server root, with no path, query or " +
+           "fragment. Got '$BaseUrl'. CLAUDE.md documents the admin and overlay " +
+           "URLs with paths, so those are easy to paste here by mistake; pass " +
+           "just the scheme, host and port, for example http://localhost:5170.")
 }
+# From here on the canonical authority is the only thing composed against.
+$BaseUrl = $baseUri.GetLeftPart([UriPartial]::Authority)
 
 # Short, middle and very long handles in roughly the proportions a real chat
 # has. The long ones are the interesting case: they are what overlaps first.

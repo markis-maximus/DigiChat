@@ -40,18 +40,23 @@ const LABEL_OVERLAP_EXIT = 6;
  * names sitting at clearly different heights never fade each other merely
  * because their horizontal spans cross.
  *
- * Those height differences come from several places, not just the obvious one.
- * The two platforms are hundreds of pixels apart; a Digimon mid-jump sits
- * between them; forms differ in size by stage and by lineage; and a name rides
- * the top of the *artwork*, which itself changes height from one animation
- * frame to the next. Hence a ratio of the shorter box rather than a pixel
- * count -- it scales with all of them.
+ * The ratio is taken of the LABEL box, whose height is fixed by the text
+ * style. What varies is where the labels sit -- the two platforms are hundreds
+ * of pixels apart, a Digimon mid-jump hangs between them, forms differ in size
+ * by stage and by lineage, and the landing squash scales a sprite briefly.
+ * Those move the boxes, and so change the measured overlap; they do not scale
+ * this threshold.
  *
- * It has no enter/exit hysteresis of its own, unlike the horizontal pair above.
- * That pair needs it because a walking Digimon drifts across the threshold by
- * a pixel at a time; two names that are vertically clear are usually clear by
- * a wide margin, so the same flicker has not been observed here. If it ever is,
- * this is where to add it.
+ * Height is resolved per STATE, not per animation frame:
+ * `visibleBox(assetKey, sprite.texture.key)` returns one bound per state, so
+ * idle, walk and jump each have their own and stepping frames within any one
+ * of them changes nothing.
+ *
+ * No enter/exit hysteresis here, unlike the horizontal pair above. That pair
+ * needs it because a walking Digimon drifts across the threshold a pixel at a
+ * time; two names that are vertically clear are usually clear by a wide
+ * margin. That is an observation rather than a guarantee -- if flicker ever
+ * appears here, this is where to add it.
  */
 const MIN_LABEL_OVERLAP_Y = 0.35;
 
@@ -168,11 +173,14 @@ export class OverlayScene extends Phaser.Scene {
     // NEWEST name keeps its place and older ones yield. Delete the .reverse()
     // and the oldest keeps its place instead.
     //
-    // That is a consistency choice, not the fairness mechanism. Ties only
-    // arise while tallies are level -- a fresh session, or just after a resync
-    // -- and whoever yields first immediately starts banking time and
-    // overtakes within a turn either way. Newest-first is kept because it
-    // matches the order the sprites themselves paint in.
+    // Ties are not a startup curiosity. With two names overlapping
+    // continuously the buckets re-equalise indefinitely -- 0-0, then 1-1, then
+    // 2-2 -- because whoever yields banks time until it draws level again. So
+    // this ordering picks the recurring rotation phase in ordinary play,
+    // roughly every LABEL_TURN_MS of sustained overlap, not merely on a fresh
+    // session. The tally still supplies the long-run fairness; the ordering
+    // decides who is in front between one re-equalisation and the next.
+    // Newest-first is kept because it matches the order the sprites paint in.
     const byTurn = [...this.actors.values()]
       .reverse()
       .sort((p, q) => q.labelTurnsOwed - p.labelTurnsOwed);
