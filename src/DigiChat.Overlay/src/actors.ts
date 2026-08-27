@@ -40,6 +40,24 @@ const LABEL_FADE_RATE = 4;
 const LABEL_FADE_HOLD = 800;
 /** A name in front draws above a faded one, so its outline stays crisp. */
 const LABEL_DEPTH_FRONT = LABEL_DEPTH + 0.5;
+/**
+ * Names take turns in the back, one turn per this many milliseconds spent
+ * faded. Without it the running order is arrival order, so within any
+ * overlapping pair the same chatter loses every time -- and that is always
+ * whoever joined earliest, i.e. the regulars.
+ *
+ * The tally only ever grows; it is never paid back while a name is lit. A
+ * balance that drained while lit stayed near zero for everybody and the
+ * ordering never actually changed, which is the bug this replaced. Growing
+ * totals equalise instead: the name that has spent the most time faded takes
+ * priority, stops accruing while it is in front, and the others catch up.
+ *
+ * The length trades fairness against activity. Two Digimon settled next to
+ * each other trade places about this often, and each trade is a crossfade;
+ * five seconds measured at 24 changes per name per minute and read as
+ * blinking.
+ */
+const LABEL_TURN_MS = 15000;
 
 type BehaviorState =
   | "entering" // falling in from above the canvas
@@ -84,6 +102,8 @@ export class DigimonActor {
   /** The verdict actually being rendered, once the hold below has allowed it. */
   private labelDimHeld = false;
   private labelDimHold = 0;
+  /** Total milliseconds this name has spent faded. Only ever grows. */
+  private labelDimmedMs = 0;
   /** Alpha this name would have on its own -- dimmed while dead. */
   private labelBaseAlpha = 1;
   private labelDim = 1;
@@ -237,6 +257,16 @@ export class DigimonActor {
     return this.label.visible;
   }
 
+  /**
+   * How many turns in front this name is owed, counted from the time it has
+   * already spent faded. Quantised so the scene's ordering only changes once a
+   * name has genuinely fallen a whole turn behind, rather than every frame as
+   * the raw totals drift past one another.
+   */
+  get labelTurnsOwed(): number {
+    return Math.floor(this.labelDimmedMs / LABEL_TURN_MS);
+  }
+
   /** The rectangle this name occupies on the canvas. */
   get labelBox(): { left: number; right: number; top: number; bottom: number } {
     const b = this.label.getBounds();
@@ -369,6 +399,8 @@ export class DigimonActor {
       this.labelDimHeld = this.labelOccluded;
       this.labelDimHold = LABEL_FADE_HOLD;
     }
+
+    if (this.labelDimHeld) this.labelDimmedMs += delta;
 
     const wanted = this.labelDimHeld ? OCCLUDED_LABEL_ALPHA : 1;
     if (this.labelDim !== wanted) {

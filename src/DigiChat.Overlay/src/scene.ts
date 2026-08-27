@@ -136,16 +136,19 @@ export class OverlayScene extends Phaser.Scene {
   private dimOccludedLabels(): void {
     if (!this.labelsEnabled) return;
 
-    // Newest first, which is also the order the sprites paint in: a later
-    // chatter's Digimon already draws over an earlier one's, so letting the
-    // same name stay lit keeps the two consistent. Deliberately NOT ordered by
-    // position -- that would swap which of two names is faded at the exact
-    // moment they walk past each other, which is the flicker being avoided.
-    const newestFirst = [...this.actors.values()].reverse();
+    // Whoever is most overdue for a turn in front goes first, falling back to
+    // newest-first (the order the sprites already paint in) while nobody is
+    // owed anything -- which is the common case, since most overlaps end long
+    // before a turn is up. Deliberately NOT ordered by position: that would
+    // swap which of two names is faded at the exact moment they walk past each
+    // other, which is the flicker this whole approach exists to avoid.
+    const byTurn = [...this.actors.values()]
+      .reverse()
+      .sort((p, q) => q.labelTurnsOwed - p.labelTurnsOwed);
 
     type Box = { left: number; right: number; top: number; bottom: number };
     const lit: Box[] = [];
-    for (const actor of newestFirst) {
+    for (const actor of byTurn) {
       if (!actor.labelVisible) continue;
       const box = actor.labelBox;
       // Only a lit name hides anything. A third name that overlaps nothing but

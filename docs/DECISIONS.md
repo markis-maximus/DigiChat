@@ -163,6 +163,61 @@ Other streamers must measure their own composition and replace those values.
 tuning. If the layout request fails entirely, the overlay uses a built-in
 placeholder and logs the fallback rather than crashing.
 
+## Name legibility: fade the covered name, never move it
+
+Chatters choose where to stand independently of one another, so their names
+collide long before the platforms are full. For N names of width d over usable
+width L the chance a given name touches a neighbour's is about
+1 - e^(-2Nd/L); with seven on screen that is roughly 60%, and mock-mode
+sampling measured 58%, with under 1% of frames completely clear. Roaming
+tweaks do not help. Edge-weighted destinations, a lower traversal chance,
+jittering the pinned takeoff and landing points, and mutual personal space
+were each measured and all landed within noise of the baseline, because the
+collisions come from independent random placement rather than from the
+geometry.
+
+Stacking the names into clear rows was tried and reverted. It works on paper
+and measured well, but the Digimon walk: anything that positions a name
+relative to its neighbours has to animate whenever two of them cross. Three
+nearby in different states -- one idle, one approaching, one leaving -- kept
+the names sliding continuously, and ordering the pass by x-position let a
+single crossing reshuffle a whole chain at once.
+
+So names never move. Each keeps the place above its own Digimon that it has
+always had, and the one underneath fades to 28% while the one in front draws
+above it. Three details are load-bearing, and each was found by sampling a
+running mock session rather than by reasoning about it:
+
+- **Real coverage, not contact.** Treating a few clipped pixels as a collision
+  faded names every time somebody merely walked past.
+- **Hysteresis on that threshold.** With a single cutoff a walking Digimon
+  sits near it for seconds and its name flickers across the boundary -- 12.4
+  changes per name per minute, worse than having no threshold at all. Fading
+  in at 26px of overlap and out at 6px, plus a minimum hold, fixes it.
+- **Names take turns in the back.** The running order decides who yields, so a
+  fixed order means a fixed loser. Ordered by arrival that was always whoever
+  joined earliest, i.e. the regulars. Each name now tallies the time it has
+  spent faded and the largest tally goes first. The tally only grows; a
+  balance that drained while lit stayed near zero for everyone and never
+  actually reordered anything.
+
+Measured with seven on screen: about three quarters of names lit at any
+moment, and pairs where two *lit* names still overlap run about 0.06 per
+frame. Left to run, every chatter's share of faded time converges on the same
+figure -- a spread of 0-56% after the first minute narrows to 21-32% by three
+minutes. Vertical movement is zero by construction.
+
+The cost of taking turns is roughly three extra crossfades per name per
+minute. `LABEL_TURN_MS` in `actors.ts` is the dial: longer is calmer and
+slower to even out. `OCCLUDED_LABEL_ALPHA`, `LABEL_FADE_RATE` and
+`LABEL_FADE_HOLD` sit beside it; the two overlap thresholds are in `scene.ts`.
+
+This does not scale indefinitely. Usable width is about 1800px against ~125px
+per name, so past roughly fourteen on screen there is no arrangement in which
+every name is readable and progressively more of them sit faded. Labelling
+only recent speakers is the next step if that becomes the common case, and
+would need `Viewer.LastSeenUtc` surfaced to the overlay, which it is not today.
+
 ## Digimon names: English release name, CamelCase, no spaces
 
 Form names in `data/lineages.json` are what viewers read on screen, so they
