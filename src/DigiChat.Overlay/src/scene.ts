@@ -34,6 +34,15 @@ const TAKEOFF_CLEAR = 90;
  */
 const LABEL_OVERLAP_ENTER = 26;
 const LABEL_OVERLAP_EXIT = 6;
+/**
+ * A third gate, and easy to miss: the boxes must also overlap vertically by
+ * this fraction of the shorter one before either counts as covered. Without it
+ * two names on platforms hundreds of pixels apart would fade each other purely
+ * because their horizontal spans cross. It is a ratio rather than a pixel
+ * count, and unlike the pair above it has no enter/exit hysteresis, because
+ * the vertical relationship between two names changes only when a Digimon
+ * jumps rather than drifting continuously as it walks.
+ */
 const MIN_LABEL_OVERLAP_Y = 0.35;
 
 /**
@@ -142,6 +151,12 @@ export class OverlayScene extends Phaser.Scene {
     // before a turn is up. Deliberately NOT ordered by position: that would
     // swap which of two names is faded at the exact moment they walk past each
     // other, which is the flicker this whole approach exists to avoid.
+    // The .reverse() is load-bearing, not redundant with the sort: sort is
+    // stable, so reversing insertion order first is the ONLY thing that makes
+    // equal tallies fall back to newest-first. Delete it and the tie-break
+    // silently becomes oldest-first, which is exactly the "whoever joined
+    // earliest always yields" bias the tally exists to remove. It compiles and
+    // nothing crashes, so nothing will tell you.
     const byTurn = [...this.actors.values()]
       .reverse()
       .sort((p, q) => q.labelTurnsOwed - p.labelTurnsOwed);

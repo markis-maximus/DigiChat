@@ -210,7 +210,23 @@ minutes. Vertical movement is zero by construction.
 The cost of taking turns is roughly three extra crossfades per name per
 minute. `LABEL_TURN_MS` in `actors.ts` is the dial: longer is calmer and
 slower to even out. `OCCLUDED_LABEL_ALPHA`, `LABEL_FADE_RATE` and
-`LABEL_FADE_HOLD` sit beside it; the two overlap thresholds are in `scene.ts`.
+`LABEL_FADE_HOLD` sit beside it. `scene.ts` holds **three** more, not two:
+`LABEL_OVERLAP_ENTER` and `LABEL_OVERLAP_EXIT` are the horizontal hysteresis
+pair, and `MIN_LABEL_OVERLAP_Y` is a vertical ratio that must also be met
+before either name counts as covered. Two names whose horizontal spans cross
+by well over the enter threshold still will not fade if they sit on different
+platforms; that third gate is why.
+
+Two properties of the tally are deliberate. It does not accrue while an actor
+is frozen or holding still, because a death freezes the whole cast and may be
+held indefinitely — banking that time would turn a static tableau into
+live-play turn credit, and since `hatch()` reuses the same actor the credit
+would survive into the next generation. And it is **not** persisted: any
+resync — an OBS reload, a reconnect, a reconciliation pull — destroys and
+rebuilds every actor, so every tally restarts at zero and ties fall back to
+newest-first until they diverge again, which takes one to three minutes. That
+is accepted rather than fixed; persisting fairness across a reload would mean
+carrying per-viewer render state that nothing else in the overlay keeps.
 
 This does not scale indefinitely. Usable width is about 1800px against ~125px
 per name, so past roughly fourteen on screen there is no arrangement in which

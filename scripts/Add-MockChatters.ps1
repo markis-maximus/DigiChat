@@ -34,6 +34,13 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+
+# Every endpoint below is composed by interpolating $BaseUrl, so a trailing
+# slash produces '//api/...', which Kestrel 404s. Assert-MockMode would then
+# report a running server as unreachable and send the operator off to restart
+# mock mode over a one-character typo. Normalise once, here.
+$BaseUrl = $BaseUrl.TrimEnd('/')
 
 # Short, middle and very long handles in roughly the proportions a real chat
 # has. The long ones are the interesting case: they are what overlaps first.
@@ -59,6 +66,14 @@ Assert-MockMode
 
 if ($StartSession) {
     $started = Invoke-RestMethod -Uri "$BaseUrl/api/admin/session/start" -Method Post
+    # A refused start comes back as HTTP 200 with success:false -- most often
+    # because a transition's visual window is still open. Warning and carrying
+    # on would admit the chatters into the session that is already running,
+    # quietly producing a contaminated scenario that looks like it worked.
+    if (-not $started.success) {
+        throw ("Session start refused: $($started.message) " +
+               'Nothing was posted. Wait for the transition to finish and run this again.')
+    }
     Write-Host $started.message
 }
 

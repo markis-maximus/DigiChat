@@ -53,9 +53,9 @@ const LABEL_DEPTH_FRONT = LABEL_DEPTH + 0.5;
  * priority, stops accruing while it is in front, and the others catch up.
  *
  * The length trades fairness against activity. Two Digimon settled next to
- * each other trade places about this often, and each trade is a crossfade;
- * five seconds measured at 24 changes per name per minute and read as
- * blinking.
+ * each other trade places about this often, and each trade is a crossfade. An
+ * earlier five-second value was measured at 24 changes per name per minute and
+ * read as blinking, which is why this is fifteen and not shorter.
  */
 const LABEL_TURN_MS = 15000;
 
@@ -101,11 +101,18 @@ export class DigimonActor {
   labelOccluded = false;
   /** The verdict actually being rendered, once the hold below has allowed it. */
   private labelDimHeld = false;
+  /** Milliseconds remaining before `labelDimHeld` may next change. */
   private labelDimHold = 0;
   /** Total milliseconds this name has spent faded. Only ever grows. */
   private labelDimmedMs = 0;
   /** Alpha this name would have on its own -- dimmed while dead. */
   private labelBaseAlpha = 1;
+  /**
+   * The eased occlusion factor, 1 down to OCCLUDED_LABEL_ALPHA, multiplied into
+   * the rendered alpha. Not to be confused with `labelDimmedMs` below: this one
+   * is what you see, that one is the fairness tally. Both are numbers, so
+   * swapping them compiles.
+   */
   private labelDim = 1;
   private landingScaleY: number | null = null;
   participant: ParticipantView;
@@ -400,7 +407,15 @@ export class DigimonActor {
       this.labelDimHold = LABEL_FADE_HOLD;
     }
 
-    if (this.labelDimHeld) this.labelDimmedMs += delta;
+    // Only bank turns while this name is actually competing for space. A death
+    // freezes the whole cast and can be held for as long as the streamer likes,
+    // so the covered name would otherwise turn a static tableau into live-play
+    // turn credit -- and hatch() reuses this same actor, so that credit survives
+    // into the next generation and one name monopolises the front for tens of
+    // minutes. holdStill covers the settle before the freeze lands; "frozen"
+    // covers the death itself, the egg, and stage transitions.
+    if (this.labelDimHeld && !this.holdStill && this.state !== "frozen")
+      this.labelDimmedMs += delta;
 
     const wanted = this.labelDimHeld ? OCCLUDED_LABEL_ALPHA : 1;
     if (this.labelDim !== wanted) {
