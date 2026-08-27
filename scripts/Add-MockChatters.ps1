@@ -36,11 +36,30 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
-# Every endpoint below is composed by interpolating $BaseUrl, so a trailing
-# slash produces '//api/...', which Kestrel 404s. Assert-MockMode would then
-# report a running server as unreachable and send the operator off to restart
-# mock mode over a one-character typo. Normalise once, here.
+# Every endpoint below is composed by interpolating $BaseUrl, so anything other
+# than a bare server root silently produces a URL that does not route. Kestrel
+# 404s it, and Assert-MockMode reports a perfectly healthy server as
+# unreachable, sending the operator off to restart mock mode over a typo.
+#
+# A trailing slash is the common case ('//api/...'), but a path is just as easy
+# to hit: CLAUDE.md documents the operator-facing URLs as
+# http://localhost:5170/admin/ and .../overlay/, and either is a natural thing
+# to paste here. Trim the slash, then refuse anything with a path left over
+# rather than failing later with a misleading message.
 $BaseUrl = $BaseUrl.TrimEnd('/')
+try {
+    $baseUri = [Uri]$BaseUrl
+} catch {
+    throw "-BaseUrl must be an absolute URL such as http://localhost:5170. Got '$BaseUrl'."
+}
+if (-not $baseUri.IsAbsoluteUri) {
+    throw "-BaseUrl must be an absolute URL such as http://localhost:5170. Got '$BaseUrl'."
+}
+if ($baseUri.AbsolutePath -ne '/') {
+    throw ("-BaseUrl must be the server root, not a page URL. Got '$BaseUrl' " +
+           "(path '$($baseUri.AbsolutePath)'). Pass just the scheme, host and port, " +
+           "for example http://localhost:5170.")
+}
 
 # Short, middle and very long handles in roughly the proportions a real chat
 # has. The long ones are the interesting case: they are what overlaps first.

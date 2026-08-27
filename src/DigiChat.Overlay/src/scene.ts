@@ -36,12 +36,22 @@ const LABEL_OVERLAP_ENTER = 26;
 const LABEL_OVERLAP_EXIT = 6;
 /**
  * A third gate, and easy to miss: the boxes must also overlap vertically by
- * this fraction of the shorter one before either counts as covered. Without it
- * two names on platforms hundreds of pixels apart would fade each other purely
- * because their horizontal spans cross. It is a ratio rather than a pixel
- * count, and unlike the pair above it has no enter/exit hysteresis, because
- * the vertical relationship between two names changes only when a Digimon
- * jumps rather than drifting continuously as it walks.
+ * this fraction of the shorter one before either counts as covered, so two
+ * names sitting at clearly different heights never fade each other merely
+ * because their horizontal spans cross.
+ *
+ * Those height differences come from several places, not just the obvious one.
+ * The two platforms are hundreds of pixels apart; a Digimon mid-jump sits
+ * between them; forms differ in size by stage and by lineage; and a name rides
+ * the top of the *artwork*, which itself changes height from one animation
+ * frame to the next. Hence a ratio of the shorter box rather than a pixel
+ * count -- it scales with all of them.
+ *
+ * It has no enter/exit hysteresis of its own, unlike the horizontal pair above.
+ * That pair needs it because a walking Digimon drifts across the threshold by
+ * a pixel at a time; two names that are vertically clear are usually clear by
+ * a wide margin, so the same flicker has not been observed here. If it ever is,
+ * this is where to add it.
  */
 const MIN_LABEL_OVERLAP_Y = 0.35;
 
@@ -151,12 +161,18 @@ export class OverlayScene extends Phaser.Scene {
     // before a turn is up. Deliberately NOT ordered by position: that would
     // swap which of two names is faded at the exact moment they walk past each
     // other, which is the flicker this whole approach exists to avoid.
-    // The .reverse() is load-bearing, not redundant with the sort: sort is
-    // stable, so reversing insertion order first is the ONLY thing that makes
-    // equal tallies fall back to newest-first. Delete it and the tie-break
-    // silently becomes oldest-first, which is exactly the "whoever joined
-    // earliest always yields" bias the tally exists to remove. It compiles and
-    // nothing crashes, so nothing will tell you.
+    // Ordering note, because .reverse() looks redundant beside a sort and is
+    // not: sort is stable, so reversing insertion order first is what makes
+    // equal tallies fall back to newest-first. The first actor processed wins
+    // its tie outright -- it is pushed into an empty `lit` -- so as shipped the
+    // NEWEST name keeps its place and older ones yield. Delete the .reverse()
+    // and the oldest keeps its place instead.
+    //
+    // That is a consistency choice, not the fairness mechanism. Ties only
+    // arise while tallies are level -- a fresh session, or just after a resync
+    // -- and whoever yields first immediately starts banking time and
+    // overtakes within a turn either way. Newest-first is kept because it
+    // matches the order the sprites themselves paint in.
     const byTurn = [...this.actors.values()]
       .reverse()
       .sort((p, q) => q.labelTurnsOwed - p.labelTurnsOwed);
