@@ -218,8 +218,10 @@ by well over the enter threshold still will not fade if they sit at clearly
 different heights — on the two platforms, mid-jump between them, or because
 their forms differ in size by stage and lineage. That third gate is why. The
 ratio is of the label box, whose height is fixed by the text style; those
-differences move the boxes rather than scaling the threshold, and label height
-resolves per sprite *state*, not per animation frame.
+differences move the boxes rather than scaling the threshold. Label height
+resolves per *resolved state texture* — not per animation frame, and not
+strictly per state either, since `STATE_FALLBACKS` renders an absent state from
+another one's art, so a form with no walk sheet shares its idle bound.
 
 Two properties of the tally are deliberate. It does not accrue while an actor
 is frozen or holding still, because a death freezes the whole cast and may be

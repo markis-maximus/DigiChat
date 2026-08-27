@@ -47,10 +47,12 @@ const LABEL_OVERLAP_EXIT = 6;
  * Those move the boxes, and so change the measured overlap; they do not scale
  * this threshold.
  *
- * Height is resolved per STATE, not per animation frame:
- * `visibleBox(assetKey, sprite.texture.key)` returns one bound per state, so
- * idle, walk and jump each have their own and stepping frames within any one
- * of them changes nothing.
+ * Height is resolved per RESOLVED STATE TEXTURE. `visibleBox` is passed
+ * `sprite.texture.key`, and each texture carries one bound covering the whole
+ * image, so stepping frames within a spritesheet changes nothing. Nor is it
+ * quite per state: `STATE_FALLBACKS` maps an absent state onto another one's
+ * art -- a form with no walk sheet renders walking from its idle texture --
+ * so those states share a single bound and a single label height.
  *
  * No enter/exit hysteresis here, unlike the horizontal pair above. That pair
  * needs it because a walking Digimon drifts across the threshold a pixel at a
@@ -175,10 +177,12 @@ export class OverlayScene extends Phaser.Scene {
     //
     // Ties are not a startup curiosity. With two names overlapping
     // continuously the buckets re-equalise indefinitely -- 0-0, then 1-1, then
-    // 2-2 -- because whoever yields banks time until it draws level again. So
-    // this ordering picks the recurring rotation phase in ordinary play,
-    // roughly every LABEL_TURN_MS of sustained overlap, not merely on a fresh
-    // session. The tally still supplies the long-run fairness; the ordering
+    // 2-2 -- because whoever yields banks time until it draws level again. A
+    // full cycle costs TWO turns, not one: the yielder needs a whole
+    // LABEL_TURN_MS to draw level, then the other needs one to fall behind, so
+    // ties come round about every 30s at the shipped fifteen. This ordering
+    // therefore picks the recurring rotation phase in ordinary play, not
+    // merely on a fresh session. The tally still supplies the long-run fairness; the ordering
     // decides who is in front between one re-equalisation and the next.
     // Newest-first is kept because it matches the order the sprites paint in.
     const byTurn = [...this.actors.values()]
