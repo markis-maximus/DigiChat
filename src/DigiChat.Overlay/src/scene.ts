@@ -177,12 +177,13 @@ export class OverlayScene extends Phaser.Scene {
     //
     // Ties are not a startup curiosity. With two names overlapping
     // continuously the buckets re-equalise indefinitely -- 0-0, then 1-1, then
-    // 2-2 -- because whoever yields banks time until it draws level again. A
-    // full cycle costs TWO turns, not one: the yielder needs a whole
-    // LABEL_TURN_MS to draw level, then the other needs one to fall behind, so
-    // ties come round about every 30s at the shipped fifteen. This ordering
-    // therefore picks the recurring rotation phase in ordinary play, not
-    // merely on a fresh session. The tally still supplies the long-run fairness; the ordering
+    // 2-2 -- because whoever yields banks the time it spends faded. A full
+    // cycle costs TWO turns, not one: from level, the one that yields banks a
+    // turn and so pulls AHEAD; roles then swap, and the other banks a turn of
+    // its own to draw level again. That is about 30s at the shipped fifteen.
+    // Banking moves a name up the order, never down. So this ordering picks
+    // the recurring rotation phase in ordinary play, not merely on a fresh
+    // session: the tally supplies the long-run fairness, and the ordering
     // decides who is in front between one re-equalisation and the next.
     // Newest-first is kept because it matches the order the sprites paint in.
     const byTurn = [...this.actors.values()]
