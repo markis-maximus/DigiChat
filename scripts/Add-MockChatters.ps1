@@ -16,9 +16,9 @@
     down. This script only drives an already-running mock instance.
 
 .EXAMPLE
-    .\scripts\Add-MockChatters.ps1 -Count 7 -StartSession
+    powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Add-MockChatters.ps1 -Count 7 -StartSession
 .EXAMPLE
-    .\scripts\Add-MockChatters.ps1 -Count 30
+    powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Add-MockChatters.ps1 -Count 30
 #>
 [CmdletBinding()]
 param(
@@ -27,8 +27,9 @@ param(
 
     [string]$BaseUrl = 'http://localhost:5170',
 
-    # Start a fresh overlay session first. Without this, chatters join whatever
-    # session is already open (or none, and nothing appears).
+    # Start a fresh overlay session first, retiring whichever one is already
+    # running. Without this, chatters join the session that is already open
+    # (or none at all, and nothing appears).
     [switch]$StartSession
 )
 

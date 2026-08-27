@@ -105,11 +105,14 @@ deliberately varied length, because name width is what decides whether the
 overlay's labels collide:
 
 ```powershell
-.\scripts\Add-MockChatters.ps1 -Count 15 -StartSession
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Add-MockChatters.ps1 -Count 15 -StartSession
 ```
 
 The bulk endpoint names everyone `BulkViewerN`. Those are all the same width,
 which makes label crowding look tidier than it really is.
+
+`-StartSession` opens a *new* overlay session, which retires the one already
+running. Omit it to add chatters to the session that is already open.
 
 The bulk endpoint clamps `count` to 1–100, and a session admits at most
 `Admissions:MaxParticipantsPerSession` unique viewers (500 by default). Those
