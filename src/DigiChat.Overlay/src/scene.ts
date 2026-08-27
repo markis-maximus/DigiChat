@@ -23,13 +23,18 @@ const RUN_OUT = 240;
 const LAND_CLEAR = 60;
 const TAKEOFF_CLEAR = 90;
 /**
- * How many name-heights a label may be pushed from its own Digimon before the
- * two stop reading as a pair. The lower platform has most of the canvas above
- * it, so an unbounded search will happily park a name near the ceiling while
- * its Digimon stands at the bottom; past about three steps an overlap is the
- * better trade.
+ * How much two names have to actually cover each other before one steps back.
+ * Clipping corners by a few pixels costs nothing in legibility, and treating
+ * that as a collision made names fade every time somebody merely walked past.
+ *
+ * Two thresholds, not one: a name that is already faded stays faded until it
+ * is almost completely clear. With a single threshold a walking Digimon sits
+ * near the boundary for seconds at a time and its name flickers across it,
+ * which measured worse than having no threshold at all.
  */
-const MAX_LABEL_STEPS = 3;
+const LABEL_OVERLAP_ENTER = 26;
+const LABEL_OVERLAP_EXIT = 6;
+const MIN_LABEL_OVERLAP_Y = 0.35;
 
 /**
  * The single overlay scene. It never owns authoritative state: it renders
@@ -112,74 +117,50 @@ export class OverlayScene extends Phaser.Scene {
         actor.placeStanding(p, Phaser.Math.Between(p.left + 40, p.right - 40));
       }
     }
-    this.declutterLabels();
+    this.dimOccludedLabels();
   }
 
   /**
-   * Names collide long before the platforms are actually full: with seven on
-   * screen a name has roughly a 60% chance of touching a neighbour's, because
-   * every chatter picks where to stand independently of the others. Spreading
-   * the Digimon out does not fix that — it is a property of independent random
-   * placement rather than of the geometry — and herding them changes how they
-   * read as characters. So stack the colliding *names* upward instead, nearest
-   * the sprite first. Movement is untouched.
+   * Names collide long before the platforms are full: with seven on screen a
+   * name has roughly a 60% chance of touching a neighbour's, because chatters
+   * pick where to stand independently of one another.
    *
-   * Placement is in absolute canvas pixels, not per-sprite rows: forms differ
-   * a lot in height, so an offset counted from each sprite's own head puts a
-   * short Digimon's second row level with a tall one's first.
+   * Moving the names apart was worse than the problem. The Digimon walk, so
+   * anything that positions a name relative to its neighbours animates every
+   * time two of them cross -- and with three around in different states (one
+   * idle, one approaching, one leaving) the names never stop sliding. So every
+   * name keeps its place above its own Digimon, and the ones underneath fade
+   * back instead, which leaves whichever is in front cleanly readable and
+   * never moves anything.
    */
-  private declutterLabels(): void {
+  private dimOccludedLabels(): void {
     if (!this.labelsEnabled) return;
 
-    // Left to right, so the greedy walk is stable frame to frame and each name
-    // only has to be tested against those already placed to its left.
-    const entries = [...this.actors.values()]
-      .filter((a) => a.labelVisible)
-      .map((actor) => ({ actor, m: actor.labelMetrics }))
-      .sort(
-        (p, q) =>
-          p.m.left - q.m.left ||
-          p.actor.participant.twitchUserId.localeCompare(q.actor.participant.twitchUserId),
-      );
+    // Newest first, which is also the order the sprites paint in: a later
+    // chatter's Digimon already draws over an earlier one's, so letting the
+    // same name stay lit keeps the two consistent. Deliberately NOT ordered by
+    // position -- that would swap which of two names is faded at the exact
+    // moment they walk past each other, which is the flicker being avoided.
+    const newestFirst = [...this.actors.values()].reverse();
 
     type Box = { left: number; right: number; top: number; bottom: number };
-    const placed: Box[] = [];
-    const boxAt = (m: (typeof entries)[number]["m"], lift: number): Box => ({
-      left: m.left,
-      right: m.right,
-      bottom: m.baseY - lift,
-      top: m.baseY - lift - m.height,
-    });
-    const clear = (b: Box): boolean =>
-      placed.every(
-        (o) => o.right <= b.left || o.left >= b.right || o.bottom <= b.top || o.top >= b.bottom,
-      );
-
-    for (const { actor, m } of entries) {
-      // Candidate heights in order of preference: stay put, then step up, then
-      // sink over the artwork. Upward is preferred because it leaves the
-      // Digimon unobscured — but the upper platform sits only ~200px below the
-      // top of the canvas, so on that side there is often no room above at all
-      // and a name has nowhere to go but down over its own sprite.
-      const reach = MAX_LABEL_STEPS * m.rowHeight;
-      const maxLift = Math.min(Math.max(0, m.baseY - m.minY), reach);
-      const maxDrop = Math.min(m.maxDrop, reach);
-      const lifts = [0];
-      for (let t = m.rowHeight; t <= maxLift + 0.001; t += m.rowHeight) lifts.push(t);
-      for (let t = m.rowHeight; t <= maxDrop + 0.001; t += m.rowHeight) lifts.push(-t);
-
-      let best = lifts.findIndex((t) => clear(boxAt(m, t)));
-      if (best < 0) best = 0; // nowhere clear at all; sit in place and overlap
-
-      // Damp a step of jitter: a name already one place further out than it
-      // strictly needs stays put rather than bobbing every time a neighbour
-      // walks past. Anything beyond that settles back.
-      const held = lifts.findIndex((t) => Math.abs(t - actor.labelLiftTarget) < 0.5);
-      const sticky = held > best && held - best <= 1 && clear(boxAt(m, lifts[held]));
-
-      const lift = lifts[sticky ? held : best];
-      placed.push(boxAt(m, lift));
-      actor.labelLiftTarget = lift;
+    const lit: Box[] = [];
+    for (const actor of newestFirst) {
+      if (!actor.labelVisible) continue;
+      const box = actor.labelBox;
+      // Only a lit name hides anything. A third name that overlaps nothing but
+      // an already-faded one is still perfectly readable, so it stays lit too.
+      const height = box.bottom - box.top;
+      const needed = actor.labelOccluded ? LABEL_OVERLAP_EXIT : LABEL_OVERLAP_ENTER;
+      const covered = lit.some((o) => {
+        const across = Math.min(o.right, box.right) - Math.max(o.left, box.left);
+        const down = Math.min(o.bottom, box.bottom) - Math.max(o.top, box.top);
+        return (
+          across > needed && down > MIN_LABEL_OVERLAP_Y * Math.min(height, o.bottom - o.top)
+        );
+      });
+      actor.labelOccluded = covered;
+      if (!covered) lit.push(box);
     }
   }
 
