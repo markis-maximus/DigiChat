@@ -95,6 +95,19 @@ function Assert-MockMode {
 
 Assert-MockMode
 
+# A chatter can be Admitted and still never appear. While a generation is dead
+# every arrival is held for the next reincarnation, and once the lineage pool is
+# exhausted later arrivals wait for art. Both render nothing. Reporting those as
+# a successful crowd test is worse than reporting nothing, because the operator
+# then goes hunting the overlay for a bug that is not there.
+$overlay = Invoke-RestMethod -Uri "$BaseUrl/api/overlay/state" -Method Get
+if ($overlay.isDead) {
+    throw ("The current generation is dead, so every chatter posted now would be " +
+           "held for the next reincarnation and nothing would appear on screen. " +
+           "Reincarnate first, then re-run this.")
+}
+
+
 if ($StartSession) {
     $started = Invoke-RestMethod -Uri "$BaseUrl/api/admin/session/start" -Method Post
     # A refused start comes back as HTTP 200 with success:false -- most often
@@ -108,7 +121,6 @@ if ($StartSession) {
     Write-Host $started.message
 }
 
-$admitted = 0
 for ($i = 0; $i -lt $Count; $i++) {
     # Cycle the pool, then suffix so a big -Count still gets unique logins.
     $name = $pool[$i % $pool.Count]
@@ -118,9 +130,33 @@ for ($i = 0; $i -lt $Count; $i++) {
     $body = @{ login = $login; displayName = $name } | ConvertTo-Json -Compress
     $result = Invoke-RestMethod -Uri "$BaseUrl/api/dev/chat" -Method Post `
         -ContentType 'application/json' -Body $body
-    if ($result.outcomeName -eq 'Admitted') { $admitted++ }
-    Write-Host ("  {0,-24} {1}" -f $name, $result.outcomeName)
+    $note = ''
+    if ($result.outcomeName -eq 'Admitted' -and $null -ne $result.participant) {
+        if ($result.participant.heldForReincarnation) {
+            $note = '(held for reincarnation - NOT on screen)'
+        } elseif ($result.participant.awaitingLineage) {
+            $note = '(awaiting a lineage - no art, NOT on screen)'
+        }
+    }
+    Write-Host ("  {0,-24} {1} {2}" -f $name, $result.outcomeName, $note)
 }
 
 Write-Host ""
-Write-Host "$admitted of $Count admitted. Overlay: $BaseUrl/overlay/"
+# Report the crowd from the authoritative overlay state, not by tallying the
+# per-request outcomes. An AlreadyParticipant response carries no participant
+# object at all, so a returning viewer's render status cannot be read from it —
+# counting those as "on screen" reported 35 rendered when 30 were.
+$final = Invoke-RestMethod -Uri "$BaseUrl/api/overlay/state" -Method Get
+$rendered = @($final.participants |
+    Where-Object { -not $_.awaitingLineage -and -not $_.heldForReincarnation }).Count
+$noLineage = @($final.participants | Where-Object { $_.awaitingLineage }).Count
+$heldBack = @($final.participants | Where-Object { $_.heldForReincarnation }).Count
+
+Write-Host "$rendered Digimon on screen. Overlay: $BaseUrl/overlay/"
+if ($noLineage -gt 0 -or $heldBack -gt 0) {
+    Write-Host ""
+    Write-Host "In the session but NOT rendered: $noLineage awaiting a lineage, $heldBack held for reincarnation."
+    if ($noLineage -gt 0) {
+        Write-Host "A generation renders at most one Digimon per lineage, so the pool is exhausted."
+    }
+}
