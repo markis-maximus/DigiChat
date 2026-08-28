@@ -135,8 +135,10 @@ rules), `actors.ts` (per-Digimon state machine + effects), `scene.ts`
 ## Renderer authority model
 
 The overlay holds no durable state. On connect/reconnect it invokes
-`GetOverlayState` and rebuilds the final state without entrance animations
-(spec §19). Live events (`spawn`, `stageChanged`, `reincarnation`) run through
+`GetOverlayState`. The first pull rebuilds the final state without entrance
+animations (spec §19); a later one rebuilds only when the rendered-state
+signature differs, so a routine reconnect does not teleport the cast. See
+"Name legibility" below for what a rebuild costs. Live events (`spawn`, `stageChanged`, `reincarnation`) run through
 a serial promise queue so sequences never interleave. Chatter entrances run in
 parallel instead of holding that queue per actor. Before a global transition,
 the scene waits up to 1.5 seconds for all active entrances together, then
@@ -232,8 +234,12 @@ cast rebuild — though a rebuild happens less often than "any resync" suggests.
 Only `onResync` tears the cast down, and `acceptAuthoritativeState` calls it
 only when the rendered-state signature has actually changed. A fresh page load
 always rebuilds, since `knownState` starts null. A reconnect or the periodic
-reconciliation pull rebuilds only if the roster, stage, session or death state
-moved meanwhile; an unchanged snapshot returns early and every tally survives.
+reconciliation pull rebuilds only when `renderedStateSignature` differs — that
+is `stage`, `generationNumber`, `sessionNumber`, `labelsEnabled`, `isDead`, and
+the renderable participants projected to id, display name, lineage slug, form
+name and asset key. Anything outside that set, including a held or
+awaiting-lineage viewer joining, leaves the signature identical, so the
+snapshot returns early and every tally survives.
 When a rebuild does happen the tallies restart at zero and ties fall back to
 newest-first until they diverge again, one to three minutes. That is accepted
 rather than fixed; persisting fairness would mean carrying per-viewer render

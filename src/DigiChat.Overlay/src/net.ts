@@ -25,9 +25,12 @@ export interface OverlayEvents {
 
 /**
  * SignalR connection with automatic reconnect. The backend is authoritative:
- * on every (re)connect we pull the full state and hand it to onResync, so an
- * OBS reload / source hide / crash always reconstructs the clean current state
- * without replaying old animations (spec §19).
+ * on every (re)connect we pull the full state. Whether that state is *handed
+ * to onResync* is gated — see `acceptAuthoritativeState` below. A first pull
+ * always is, because `knownState` starts null, so an OBS reload, source hide
+ * or crash reconstructs the clean current state without replaying old
+ * animations (spec §19). A later pull only is when `renderedStateSignature`
+ * differs, which is what stops a routine reconnect teleporting the whole cast.
  */
 export async function connect(events: OverlayEvents): Promise<void> {
   const connection = new signalR.HubConnectionBuilder()
