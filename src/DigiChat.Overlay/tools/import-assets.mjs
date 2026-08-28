@@ -73,6 +73,9 @@ function stageIndex() {
   return map;
 }
 
+/** Sheet configurations found in overrides.json. Unsupported; rejected below. */
+const sheetConfigs = [];
+
 if (!existsSync(spritesDir)) {
   console.error(`No sprite folder yet. Create one and drop art in:\n  ${spritesDir}\\<assetKey>\\idle.png`);
   process.exit(1);
@@ -149,8 +152,25 @@ for (const key of readdirSync(spritesDir).sort()) {
   // next import instead of wiping the discovered files.
   const formOverride = overrides[key] ?? {};
   const mergedStates = { ...states };
-  for (const [state, extra] of Object.entries(formOverride.states ?? {}))
-    if (mergedStates[state]) mergedStates[state] = { ...mergedStates[state], ...extra };
+  for (const [state, extra] of Object.entries(formOverride.states ?? {})) {
+    // Checked BEFORE the discovered-state guard: a sheet configuration is
+    // unsupported whether or not a PNG was found for that state, and skipping
+    // it silently is how it stays invisible.
+    // Multi-frame sheets are NOT supported and must fail loudly rather than
+    // produce quietly wrong geometry. `visible` is measured once across the
+    // whole PNG, but actors.ts treats it as frame-local: it sizes the origin
+    // and collision body against the sprite's per-frame width. A four-frame
+    // 48px strip measures ~192px wide, so origin, collision width, ledge and
+    // wall geometry, and the label height feeding the vertical occlusion gate
+    // all come out wrong.
+    if (extra.frameWidth !== undefined || extra.frameHeight !== undefined
+        || extra.frames !== undefined) {
+      sheetConfigs.push(key + "/" + state);
+      continue;
+    }
+    if (!mergedStates[state]) continue;
+    mergedStates[state] = { ...mergedStates[state], ...extra };
+  }
   const entry = { ...formOverride, states: mergedStates };
   if (key === EGG_KEY) egg = entry;
   else digimon[key] = entry;
@@ -254,6 +274,24 @@ const manifest = {
   digimon,
   ...(egg ? { egg } : {}),
 };
+if (sheetConfigs.length > 0) {
+  console.error("");
+  console.error("! Multi-frame sprite sheets are not supported yet, and these");
+  console.error("  states are configured as one:");
+  for (const where of sheetConfigs) console.error("    " + where);
+  console.error("");
+  console.error("  Visible bounds are measured once across the whole PNG, but");
+  console.error("  the overlay treats them as frame-local when it places the");
+  console.error("  origin, sizes the collision body and positions the name. A");
+  console.error("  sheet renders with the wrong origin, a collision box several");
+  console.error("  frames wide, and a mispositioned label.");
+  console.error("");
+  console.error("  Remove frameWidth / frameHeight / frames from those states in");
+  console.error("  public/assets/overrides.json and supply one frame per state");
+  console.error("  PNG. manifest.json was NOT written.");
+  process.exit(1);
+}
+
 writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + "\n");
 
 const pad = (s, n) => String(s).padEnd(n);

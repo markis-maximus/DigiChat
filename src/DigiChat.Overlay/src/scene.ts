@@ -49,10 +49,15 @@ const LABEL_OVERLAP_EXIT = 6;
  *
  * Height is resolved per RESOLVED STATE TEXTURE. `visibleBox` is passed
  * `sprite.texture.key`, and each texture carries one bound covering the whole
- * image, so stepping frames within a spritesheet changes nothing. Nor is it
- * quite per state: `STATE_FALLBACKS` maps an absent state onto another one's
- * art -- a form with no walk sheet renders walking from its idle texture --
- * so those states share a single bound and a single label height.
+ * image. Nor is it quite per state: `STATE_FALLBACKS` maps an absent state
+ * onto another one's art -- a form with no walk art renders walking from its
+ * idle texture -- so those states share a single bound and a single label
+ * height.
+ *
+ * Multi-frame sheets are rejected by the importer precisely because that one
+ * bound spans the whole image: treated as frame-local it would corrupt the
+ * origin, the collision body and this label height together. One frame per
+ * state PNG until frame-local bounds exist.
  *
  * No enter/exit hysteresis here, unlike the horizontal pair above. That pair
  * needs it because a walking Digimon drifts across the threshold a pixel at a
