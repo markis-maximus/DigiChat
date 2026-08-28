@@ -227,12 +227,17 @@ Two properties of the tally are deliberate. It does not accrue while an actor
 is frozen or holding still, because a death freezes the whole cast and may be
 held indefinitely — banking that time would turn a static tableau into
 live-play turn credit, and since `hatch()` reuses the same actor the credit
-would survive into the next generation. And it is **not** persisted: any
-resync — an OBS reload, a reconnect, a reconciliation pull — destroys and
-rebuilds every actor, so every tally restarts at zero and ties fall back to
-newest-first until they diverge again, which takes one to three minutes. That
-is accepted rather than fixed; persisting fairness across a reload would mean
-carrying per-viewer render state that nothing else in the overlay keeps.
+would survive into the next generation. And it is **not** persisted across a
+cast rebuild — though a rebuild happens less often than "any resync" suggests.
+Only `onResync` tears the cast down, and `acceptAuthoritativeState` calls it
+only when the rendered-state signature has actually changed. A fresh page load
+always rebuilds, since `knownState` starts null. A reconnect or the periodic
+reconciliation pull rebuilds only if the roster, stage, session or death state
+moved meanwhile; an unchanged snapshot returns early and every tally survives.
+When a rebuild does happen the tallies restart at zero and ties fall back to
+newest-first until they diverge again, one to three minutes. That is accepted
+rather than fixed; persisting fairness would mean carrying per-viewer render
+state that nothing else in the overlay keeps.
 
 This does not scale indefinitely. Usable width is about 1800px against ~125px
 per name, so past roughly fourteen on screen there is no arrangement in which
