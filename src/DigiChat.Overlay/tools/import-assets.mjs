@@ -165,8 +165,7 @@ for (const key of readdirSync(spritesDir).sort()) {
     // all come out wrong.
     if (extra.frameWidth !== undefined || extra.frameHeight !== undefined
         || extra.frames !== undefined) {
-      sheetConfigs.push(key + "/" + state);
-      continue;
+      continue; // collected by the independent sweep below, which sees every key
     }
     if (!mergedStates[state]) continue;
     mergedStates[state] = { ...mergedStates[state], ...extra };
@@ -274,6 +273,22 @@ const manifest = {
   digimon,
   ...(egg ? { egg } : {}),
 };
+// Swept over the overrides themselves, NOT over discovered sprite folders. The
+// per-key loop above only visits directories that exist and that cleared the
+// form-level idle.png guard, so a sheet configured for a key with no folder, or
+// a folder holding walk.png but no idle.png, slipped past it entirely and the
+// manifest was written -- exactly the silent success the rejection exists to
+// prevent. Metadata blocks are prefixed with an underscore and are not assets.
+for (const [key, entry] of Object.entries(overrides)) {
+  if (key.startsWith("_") || !entry || typeof entry !== "object") continue;
+  for (const [state, extra] of Object.entries(entry.states ?? {})) {
+    if (!extra || typeof extra !== "object") continue;
+    if (extra.frameWidth !== undefined || extra.frameHeight !== undefined
+        || extra.frames !== undefined)
+      sheetConfigs.push(key + "/" + state);
+  }
+}
+
 if (sheetConfigs.length > 0) {
   console.error("");
   console.error("! Multi-frame sprite sheets are not supported yet, and these");

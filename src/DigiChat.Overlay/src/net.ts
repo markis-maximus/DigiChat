@@ -70,24 +70,45 @@ export async function connect(events: OverlayEvents): Promise<void> {
         }))
         .sort((a, b) => a.twitchUserId.localeCompare(b.twitchUserId)),
     });
+  /** Signature of a rebuild that is queued but has not rendered yet. */
+  let pendingSignature: string | null = null;
+
   const acceptAuthoritativeState = (state: OverlayStateView, reason: string): void => {
+    const signature = renderedStateSignature(state);
     const changed = knownState === null
-      || renderedStateSignature(knownState) !== renderedStateSignature(state);
+      || renderedStateSignature(knownState) !== signature;
     if (!changed) {
       knownState = state;
       return;
     }
 
+    // A rebuild for this exact signature is already queued and has not rendered
+    // yet, so coalesce. `knownState` deliberately stays behind until a render
+    // succeeds (see the failure handler), which means a second identical
+    // delivery would otherwise compare against the stale mirror, decide it had
+    // changed, and queue a second full teardown. Two byte-identical snapshots
+    // would rebuild the cast twice at fresh random positions and reset every
+    // fairness tally twice. A reconnect flap delivers exactly that, and a
+    // server-pushed stateResync reaches here without passing through
+    // requestSync's queue at all.
+    if (pendingSignature === signature) return;
+    pendingSignature = signature;
+
     console.info(`[net] applying ${reason} state reconciliation`);
     void events.onResync(state).then(
       () => {
         knownState = state;
+        // Only ever clear our own marker: a later, genuinely different snapshot
+        // may have replaced it while this one was rendering.
+        if (pendingSignature === signature) pendingSignature = null;
       },
       (err: unknown) => {
         // Deliberately leave knownState behind. It is the mirror the periodic
         // reconciliation compares against, so recording a state the scene
         // failed to draw would make every later snapshot look equal and strand
-        // a wrong canvas until the next reconnect.
+        // a wrong canvas until the next reconnect. Clear the pending marker
+        // though, or the retry this message promises could never be queued.
+        if (pendingSignature === signature) pendingSignature = null;
         console.error(`[net] ${reason} reconciliation failed; will retry`, err);
       },
     );
