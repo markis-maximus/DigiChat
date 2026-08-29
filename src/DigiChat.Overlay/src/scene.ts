@@ -22,6 +22,50 @@ const RUN_OUT = 240;
 /** Gap between the body's edge and the wall face at the near end of a jump. */
 const LAND_CLEAR = 60;
 const TAKEOFF_CLEAR = 90;
+/**
+ * How much two names have to actually cover each other before one steps back.
+ * Clipping corners by a few pixels costs nothing in legibility, and treating
+ * that as a collision made names fade every time somebody merely walked past.
+ *
+ * Two thresholds, not one: a name that is already faded stays faded until it
+ * is almost completely clear. With a single threshold a walking Digimon sits
+ * near the boundary for seconds at a time and its name flickers across it,
+ * which measured worse than having no threshold at all.
+ */
+const LABEL_OVERLAP_ENTER = 26;
+const LABEL_OVERLAP_EXIT = 6;
+/**
+ * A third gate, and easy to miss: the boxes must also overlap vertically by
+ * this fraction of the shorter one before either counts as covered, so two
+ * names sitting at clearly different heights never fade each other merely
+ * because their horizontal spans cross.
+ *
+ * The ratio is taken of the LABEL box, whose height is fixed by the text
+ * style. What varies is where the labels sit -- the two platforms are hundreds
+ * of pixels apart, a Digimon mid-jump hangs between them, forms differ in size
+ * by stage and by lineage, and the landing squash scales a sprite briefly.
+ * Those move the boxes, and so change the measured overlap; they do not scale
+ * this threshold.
+ *
+ * Height is resolved per RESOLVED STATE TEXTURE. `visibleBox` is passed
+ * `sprite.texture.key`, and each texture carries one bound covering the whole
+ * image. Nor is it quite per state: `STATE_FALLBACKS` maps an absent state
+ * onto another one's art -- a form with no walk art renders walking from its
+ * idle texture -- so those states share a single bound and a single label
+ * height.
+ *
+ * Multi-frame sheets are rejected by the importer precisely because that one
+ * bound spans the whole image: treated as frame-local it would corrupt the
+ * origin, the collision body and this label height together. One frame per
+ * state PNG until frame-local bounds exist.
+ *
+ * No enter/exit hysteresis here, unlike the horizontal pair above. That pair
+ * needs it because a walking Digimon drifts across the threshold a pixel at a
+ * time; two names that are vertically clear are usually clear by a wide
+ * margin. That is an observation rather than a guarantee -- if flicker ever
+ * appears here, this is where to add it.
+ */
+const MIN_LABEL_OVERLAP_Y = 0.35;
 
 /**
  * The single overlay scene. It never owns authoritative state: it renders
@@ -103,6 +147,72 @@ export class OverlayScene extends Phaser.Scene {
         const p = this.randomPlatform();
         actor.placeStanding(p, Phaser.Math.Between(p.left + 40, p.right - 40));
       }
+    }
+    this.dimOccludedLabels();
+  }
+
+  /**
+   * Names collide long before the platforms are full: with seven on screen a
+   * name has roughly a 60% chance of touching a neighbour's, because chatters
+   * pick where to stand independently of one another.
+   *
+   * Moving the names apart was worse than the problem. The Digimon walk, so
+   * anything that positions a name relative to its neighbours animates every
+   * time two of them cross -- and with three around in different states (one
+   * idle, one approaching, one leaving) the names never stop sliding. So every
+   * name keeps its place above its own Digimon, and the ones underneath fade
+   * back instead, which leaves whichever is in front cleanly readable and
+   * never moves anything.
+   */
+  private dimOccludedLabels(): void {
+    if (!this.labelsEnabled) return;
+
+    // Whoever is most overdue for a turn in front goes first, falling back to
+    // newest-first (the order the sprites already paint in) while nobody is
+    // owed anything -- which is the common case, since most overlaps end long
+    // before a turn is up. Deliberately NOT ordered by position: that would
+    // swap which of two names is faded at the exact moment they walk past each
+    // other, which is the flicker this whole approach exists to avoid.
+    // Ordering note, because .reverse() looks redundant beside a sort and is
+    // not: sort is stable, so reversing insertion order first is what makes
+    // equal tallies fall back to newest-first. The first actor processed wins
+    // its tie outright -- it is pushed into an empty `lit` -- so as shipped the
+    // NEWEST name keeps its place and older ones yield. Delete the .reverse()
+    // and the oldest keeps its place instead.
+    //
+    // Ties are not a startup curiosity. With two names overlapping
+    // continuously the buckets re-equalise indefinitely -- 0-0, then 1-1, then
+    // 2-2 -- because whoever yields banks the time it spends faded. A full
+    // cycle costs TWO turns, not one: from level, the one that yields banks a
+    // turn and so pulls AHEAD; roles then swap, and the other banks a turn of
+    // its own to draw level again. That is about 30s at the shipped fifteen.
+    // Banking moves a name up the order, never down. So this ordering picks
+    // the recurring rotation phase in ordinary play, not merely on a fresh
+    // session: the tally supplies the long-run fairness, and the ordering
+    // decides who is in front between one re-equalisation and the next.
+    // Newest-first is kept because it matches the order the sprites paint in.
+    const byTurn = [...this.actors.values()]
+      .reverse()
+      .sort((p, q) => q.labelTurnsOwed - p.labelTurnsOwed);
+
+    type Box = { left: number; right: number; top: number; bottom: number };
+    const lit: Box[] = [];
+    for (const actor of byTurn) {
+      if (!actor.labelVisible) continue;
+      const box = actor.labelBox;
+      // Only a lit name hides anything. A third name that overlaps nothing but
+      // an already-faded one is still perfectly readable, so it stays lit too.
+      const height = box.bottom - box.top;
+      const needed = actor.labelOccluded ? LABEL_OVERLAP_EXIT : LABEL_OVERLAP_ENTER;
+      const covered = lit.some((o) => {
+        const across = Math.min(o.right, box.right) - Math.max(o.left, box.left);
+        const down = Math.min(o.bottom, box.bottom) - Math.max(o.top, box.top);
+        return (
+          across > needed && down > MIN_LABEL_OVERLAP_Y * Math.min(height, o.bottom - o.top)
+        );
+      });
+      actor.labelOccluded = covered;
+      if (!covered) lit.push(box);
     }
   }
 

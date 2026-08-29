@@ -28,6 +28,36 @@ const DEAD_ALPHA = 0.4;
 /** Names render above every sprite, whatever order the cast was created in. */
 const LABEL_DEPTH = 1;
 const DEAD_LABEL_ALPHA = 0.55;
+/** A name with somebody else's name on top of it steps back to this alpha. */
+const OCCLUDED_LABEL_ALPHA = 0.28;
+/** Alpha per second while fading in or out of that state. */
+const LABEL_FADE_RATE = 4;
+/**
+ * Minimum time a name holds a faded or lit state before it may flip again.
+ * Two Digimon grazing past each other would otherwise strobe a name off and
+ * on; this turns any brush-past into a single unhurried fade.
+ */
+const LABEL_FADE_HOLD = 800;
+/** A name in front draws above a faded one, so its outline stays crisp. */
+const LABEL_DEPTH_FRONT = LABEL_DEPTH + 0.5;
+/**
+ * Names take turns in the back, one turn per this many milliseconds spent
+ * faded. Without it the running order is arrival order, so within any
+ * overlapping pair the same chatter loses every time -- and that is always
+ * whoever joined earliest, i.e. the regulars.
+ *
+ * The tally only ever grows; it is never paid back while a name is lit. A
+ * balance that drained while lit stayed near zero for everybody and the
+ * ordering never actually changed, which is the bug this replaced. Growing
+ * totals equalise instead: the name that has spent the most time faded takes
+ * priority, stops accruing while it is in front, and the others catch up.
+ *
+ * The length trades fairness against activity. Two Digimon settled next to
+ * each other trade places about this often, and each trade is a crossfade. An
+ * earlier five-second value was measured at 24 changes per name per minute and
+ * read as blinking, which is why this is fifteen and not shorter.
+ */
+const LABEL_TURN_MS = 15000;
 
 type BehaviorState =
   | "entering" // falling in from above the canvas
@@ -63,6 +93,27 @@ export class DigimonActor {
    * ground; cleared when the generation comes back (undo) or hatches.
    */
   holdStill = false;
+  /**
+   * Whether another Digimon's name is currently drawn over this one. The scene
+   * writes its raw verdict here every frame; the actor owns both the hold and
+   * the fade, so a momentary brush-past does not strobe.
+   */
+  labelOccluded = false;
+  /** The verdict actually being rendered, once the hold below has allowed it. */
+  private labelDimHeld = false;
+  /** Milliseconds remaining before `labelDimHeld` may next change. */
+  private labelDimHold = 0;
+  /** Total milliseconds this name has spent faded. Only ever grows. */
+  private labelDimmedMs = 0;
+  /** Alpha this name would have on its own -- dimmed while dead. */
+  private labelBaseAlpha = 1;
+  /**
+   * The eased occlusion factor, 1 down to OCCLUDED_LABEL_ALPHA, multiplied into
+   * the rendered alpha. Not to be confused with `labelDimmedMs` below: this one
+   * is what you see, that one is the fairness tally. Both are numbers, so
+   * swapping them compiles.
+   */
+  private labelDim = 1;
   private landingScaleY: number | null = null;
   participant: ParticipantView;
   stage: Stage;
@@ -208,6 +259,27 @@ export class DigimonActor {
     this.label.setText(this.labelText());
   }
 
+  /** Whether this name is currently drawn at all (labels off, or no art yet). */
+  get labelVisible(): boolean {
+    return this.label.visible;
+  }
+
+  /**
+   * How many turns in front this name is owed, counted from the time it has
+   * already spent faded. Quantised so the scene's ordering only changes once a
+   * name has genuinely fallen a whole turn behind, rather than every frame as
+   * the raw totals drift past one another.
+   */
+  get labelTurnsOwed(): number {
+    return Math.floor(this.labelDimmedMs / LABEL_TURN_MS);
+  }
+
+  /** The rectangle this name occupies on the canvas. */
+  get labelBox(): { left: number; right: number; top: number; bottom: number } {
+    const b = this.label.getBounds();
+    return { left: b.left, right: b.right, top: b.top, bottom: b.bottom };
+  }
+
   setLabelsVisible(visible: boolean): void {
     this.label.setVisible(visible);
   }
@@ -324,6 +396,36 @@ export class DigimonActor {
       this.sprite.x,
       Math.max(this.label.height + 2, artTop - LABEL_GAP),
     );
+
+    // Fade toward whatever the scene's occlusion pass decided. Names keep
+    // their place above their own Digimon: moving them to dodge each other
+    // animates constantly once three are milling about in different states,
+    // so a covered name steps back instead and leaves the front one readable.
+    this.labelDimHold -= delta;
+    if (this.labelOccluded !== this.labelDimHeld && this.labelDimHold <= 0) {
+      this.labelDimHeld = this.labelOccluded;
+      this.labelDimHold = LABEL_FADE_HOLD;
+    }
+
+    // Only bank turns while this name is actually competing for space. A death
+    // freezes the whole cast and can be held for as long as the streamer likes,
+    // so the covered name would otherwise turn a static tableau into live-play
+    // turn credit -- and hatch() reuses this same actor, so that credit survives
+    // into the next generation and one name monopolises the front for tens of
+    // minutes. holdStill covers the settle before the freeze lands; "frozen"
+    // covers the death itself, the egg, and stage transitions.
+    if (this.labelDimHeld && !this.holdStill && this.state !== "frozen")
+      this.labelDimmedMs += delta;
+
+    const wanted = this.labelDimHeld ? OCCLUDED_LABEL_ALPHA : 1;
+    if (this.labelDim !== wanted) {
+      const step = LABEL_FADE_RATE * (delta / 1000);
+      const gap = wanted - this.labelDim;
+      this.labelDim = Math.abs(gap) <= step ? wanted : this.labelDim + Math.sign(gap) * step;
+    }
+    this.label.setAlpha(this.labelBaseAlpha * this.labelDim);
+    const depth = this.labelDimHeld ? LABEL_DEPTH : LABEL_DEPTH_FRONT;
+    if (this.label.depth !== depth) this.label.setDepth(depth);
 
     switch (this.state) {
       case "frozen":
@@ -607,7 +709,7 @@ export class DigimonActor {
     this.sprite.setVisible(true);
     this.sprite.setAlpha(DEAD_ALPHA);
     this.sprite.setTint(DEAD_TINT).setTintMode(Phaser.TintModes.MULTIPLY);
-    this.label.setAlpha(DEAD_LABEL_ALPHA);
+    this.labelBaseAlpha = DEAD_LABEL_ALPHA; // update() folds in any occlusion
   }
 
   /** Egg for someone held during the death: fades in instead of popping. */
@@ -663,7 +765,7 @@ export class DigimonActor {
     this.applyForm(participant, Stage.Fresh);
     this.sprite.setAlpha(0);
     await this.tween({ alpha: 1, duration: 250 });
-    this.label.setAlpha(1); // undo the dimming the death applied
+    this.labelBaseAlpha = 1; // undo the dimming the death applied
     this.label.setVisible(labelsEnabled);
     this.unfreeze();
   }

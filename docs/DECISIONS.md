@@ -135,8 +135,10 @@ rules), `actors.ts` (per-Digimon state machine + effects), `scene.ts`
 ## Renderer authority model
 
 The overlay holds no durable state. On connect/reconnect it invokes
-`GetOverlayState` and rebuilds the final state without entrance animations
-(spec §19). Live events (`spawn`, `stageChanged`, `reincarnation`) run through
+`GetOverlayState`. The first pull rebuilds the final state without entrance
+animations (spec §19); a later one rebuilds only when the rendered-state
+signature differs, so a routine reconnect does not teleport the cast. See
+"Name legibility" below for what a rebuild costs. Live events (`spawn`, `stageChanged`, `reincarnation`) run through
 a serial promise queue so sequences never interleave. Chatter entrances run in
 parallel instead of holding that queue per actor. Before a global transition,
 the scene waits up to 1.5 seconds for all active entrances together, then
@@ -162,6 +164,92 @@ Other streamers must measure their own composition and replace those values.
 `"debug": true` draws the surfaces, wall, walk bounds, and spawn zone while
 tuning. If the layout request fails entirely, the overlay uses a built-in
 placeholder and logs the fallback rather than crashing.
+
+## Name legibility: fade the covered name, never move it
+
+Chatters choose where to stand independently of one another, so their names
+collide long before the platforms are full. For N names of width d over usable
+width L the chance a given name touches a neighbour's is about
+1 - e^(-2Nd/L); with seven on screen that is roughly 60%, and mock-mode
+sampling measured 58%, with under 1% of frames completely clear. Roaming
+tweaks do not help. Edge-weighted destinations, a lower traversal chance,
+jittering the pinned takeoff and landing points, and mutual personal space
+were each measured and all landed within noise of the baseline, because the
+collisions come from independent random placement rather than from the
+geometry.
+
+Stacking the names into clear rows was tried and reverted. It works on paper
+and measured well, but the Digimon walk: anything that positions a name
+relative to its neighbours has to animate whenever two of them cross. Three
+nearby in different states -- one idle, one approaching, one leaving -- kept
+the names sliding continuously, and ordering the pass by x-position let a
+single crossing reshuffle a whole chain at once.
+
+So names never move. Each keeps the place above its own Digimon that it has
+always had, and the one underneath fades to 28% while the one in front draws
+above it. Three details are load-bearing, and each was found by sampling a
+running mock session rather than by reasoning about it:
+
+- **Real coverage, not contact.** Treating a few clipped pixels as a collision
+  faded names every time somebody merely walked past.
+- **Hysteresis on that threshold.** With a single cutoff a walking Digimon
+  sits near it for seconds and its name flickers across the boundary -- 12.4
+  changes per name per minute, worse than having no threshold at all. Fading
+  in at 26px of overlap and out at 6px, plus a minimum hold, fixes it.
+- **Names take turns in the back.** The running order decides who yields, so a
+  fixed order means a fixed loser. Ordered by arrival that was always whoever
+  joined earliest, i.e. the regulars. Each name now tallies the time it has
+  spent faded and the largest tally goes first. The tally only grows; a
+  balance that drained while lit stayed near zero for everyone and never
+  actually reordered anything.
+
+Measured with seven on screen: about three quarters of names lit at any
+moment, and pairs where two *lit* names still overlap run about 0.06 per
+frame. Left to run, every chatter's share of faded time converges on the same
+figure -- a spread of 0-56% after the first minute narrows to 21-32% by three
+minutes. Vertical movement is zero by construction.
+
+The cost of taking turns is roughly three extra crossfades per name per
+minute. `LABEL_TURN_MS` in `actors.ts` is the dial: longer is calmer and
+slower to even out. `OCCLUDED_LABEL_ALPHA`, `LABEL_FADE_RATE` and
+`LABEL_FADE_HOLD` sit beside it. `scene.ts` holds **three** more, not two:
+`LABEL_OVERLAP_ENTER` and `LABEL_OVERLAP_EXIT` are the horizontal hysteresis
+pair, and `MIN_LABEL_OVERLAP_Y` is a vertical ratio that must also be met
+before either name counts as covered. Two names whose horizontal spans cross
+by well over the enter threshold still will not fade if they sit at clearly
+different heights — on the two platforms, mid-jump between them, or because
+their forms differ in size by stage and lineage. That third gate is why. The
+ratio is of the label box, whose height is fixed by the text style; those
+differences move the boxes rather than scaling the threshold. Label height
+resolves per *resolved state texture* — not per animation frame, and not
+strictly per state either, since `STATE_FALLBACKS` renders an absent state from
+another one's art, so a form with no walk sheet shares its idle bound.
+
+Two properties of the tally are deliberate. It does not accrue while an actor
+is frozen or holding still, because a death freezes the whole cast and may be
+held indefinitely — banking that time would turn a static tableau into
+live-play turn credit, and since `hatch()` reuses the same actor the credit
+would survive into the next generation. And it is **not** persisted across a
+cast rebuild — though a rebuild happens less often than "any resync" suggests.
+Only `onResync` tears the cast down, and `acceptAuthoritativeState` calls it
+only when the rendered-state signature has actually changed. A fresh page load
+always rebuilds, since `knownState` starts null. A reconnect or the periodic
+reconciliation pull rebuilds only when `renderedStateSignature` differs — that
+is `stage`, `generationNumber`, `sessionNumber`, `labelsEnabled`, `isDead`, and
+the renderable participants projected to id, display name, lineage slug, form
+name and asset key. Anything outside that set, including a held or
+awaiting-lineage viewer joining, leaves the signature identical, so the
+snapshot returns early and every tally survives.
+When a rebuild does happen the tallies restart at zero and ties fall back to
+newest-first until they diverge again, one to three minutes. That is accepted
+rather than fixed; persisting fairness would mean carrying per-viewer render
+state that nothing else in the overlay keeps.
+
+This does not scale indefinitely. Usable width is about 1800px against ~125px
+per name, so past roughly fourteen on screen there is no arrangement in which
+every name is readable and progressively more of them sit faded. Labelling
+only recent speakers is the next step if that becomes the common case, and
+would need `Viewer.LastSeenUtc` surfaced to the overlay, which it is not today.
 
 ## Digimon names: English release name, CamelCase, no spaces
 

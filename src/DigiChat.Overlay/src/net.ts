@@ -1,4 +1,5 @@
 import * as signalR from "@microsoft/signalr";
+import { createReconciler } from "./reconcile";
 import {
   Stage,
   type OverlayStateView,
@@ -25,9 +26,12 @@ export interface OverlayEvents {
 
 /**
  * SignalR connection with automatic reconnect. The backend is authoritative:
- * on every (re)connect we pull the full state and hand it to onResync, so an
- * OBS reload / source hide / crash always reconstructs the clean current state
- * without replaying old animations (spec §19).
+ * on every (re)connect we pull the full state. Whether that state is *handed
+ * to onResync* is gated — see `acceptAuthoritativeState` below. A first pull
+ * always is, because `knownState` starts null, so an OBS reload, source hide
+ * or crash reconstructs the clean current state without replaying old
+ * animations (spec §19). A later pull only is when `renderedStateSignature`
+ * differs, which is what stops a routine reconnect teleporting the whole cast.
  */
 export async function connect(events: OverlayEvents): Promise<void> {
   const connection = new signalR.HubConnectionBuilder()
@@ -39,7 +43,6 @@ export async function connect(events: OverlayEvents): Promise<void> {
     .configureLogging(signalR.LogLevel.Information)
     .build();
 
-  let knownState: OverlayStateView | null = null;
   let liveEventVersion = 0;
   let lastLiveEventAt = 0;
 
@@ -67,28 +70,28 @@ export async function connect(events: OverlayEvents): Promise<void> {
         }))
         .sort((a, b) => a.twitchUserId.localeCompare(b.twitchUserId)),
     });
-  const acceptAuthoritativeState = (state: OverlayStateView, reason: string): void => {
-    const changed = knownState === null
-      || renderedStateSignature(knownState) !== renderedStateSignature(state);
-    if (!changed) {
-      knownState = state;
-      return;
-    }
+  /** Signature of a rebuild that is queued but has not rendered yet. */
 
-    console.info(`[net] applying ${reason} state reconciliation`);
-    void events.onResync(state).then(
-      () => {
-        knownState = state;
-      },
-      (err: unknown) => {
-        // Deliberately leave knownState behind. It is the mirror the periodic
-        // reconciliation compares against, so recording a state the scene
-        // failed to draw would make every later snapshot look equal and strand
-        // a wrong canvas until the next reconnect.
-        console.error(`[net] ${reason} reconciliation failed; will retry`, err);
-      },
-    );
-  };
+  // The mirror and the rebuild rules live in reconcile.ts, which is free of
+  // SignalR and Phaser so tools/test-reconcile.mjs can drive that exact source
+  // rather than a transcription. Its header documents the three rules; two of
+  // them were review findings, and a transcription is what let one of them ship.
+  const reconciler = createReconciler<OverlayStateView>({
+    signature: renderedStateSignature,
+    render: (state) => events.onResync(state),
+    onRebuildScheduled: (reason) =>
+      console.info(`[net] applying ${reason} state reconciliation`),
+    onRenderFailed: (reason, err) =>
+      console.error(`[net] ${reason} reconciliation failed; will retry`, err),
+    onLiveEventFailed: (what, err) =>
+      console.error(
+        `[net] ${what} failed to render; mirror left behind so reconciliation retries`,
+        err,
+      ),
+  });
+
+  const acceptAuthoritativeState = (state: OverlayStateView, reason: string): void =>
+    reconciler.accept(state, reason);
 
   /**
    * Advance the mirror only once the scene has actually rendered the event.
@@ -103,21 +106,7 @@ export async function connect(events: OverlayEvents): Promise<void> {
     advance: (from: OverlayStateView) => OverlayStateView,
     rendered: Promise<void>,
     what: string,
-  ): void => {
-    void rendered.then(
-      () => {
-        // Applied to whatever the mirror holds NOW, not to a copy captured when
-        // the event arrived. Capturing at arrival means a second event whose
-        // render finishes first is silently discarded by the first event's
-        // stale snapshot, and the mirror then disagrees with the server —
-        // which costs a full resync, i.e. the whole cast visibly teleporting.
-        if (knownState) knownState = advance(knownState);
-      },
-      (err: unknown) => {
-        console.error(`[net] ${what} failed to render; mirror left behind so reconciliation retries`, err);
-      },
-    );
-  };
+  ): void => reconciler.applyLive(advance, rendered, what);
 
   connection.on("spawn", (s: SpawnEventView) => {
     noteLiveEvent();
